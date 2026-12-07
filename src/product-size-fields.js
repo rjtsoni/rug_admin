@@ -8,6 +8,16 @@ function el(tag, attrs = {}, children = []) {
   return node;
 }
 
+async function readVideo(file) {
+  const response = await fetch(`${API}/api/admin/product-videos`, {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Video-Type': file.type, 'X-Video-Name': encodeURIComponent(file.name) },
+    body: file
+  });
+  const uploaded = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(uploaded.error || `Could not upload ${file.name}.`);
+  return { id: uploaded.id, name: uploaded.name || file.name, type: uploaded.type || file.type, size: uploaded.size || file.size, url: `${API}/api/product-videos/${uploaded.id}` };
+}
 async function compressImage(file) {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw Error('Choose a JPG, PNG or WebP photo.');
   if (file.size > 12 * 1024 * 1024) throw Error('Choose a photo smaller than 12 MB.');
@@ -29,19 +39,22 @@ function mountProductSizes(form) {
   });
   form.querySelectorAll('.editor-image').forEach(image => { image.style.display = 'none'; });
   if (form.querySelector('[data-product-size-section]')) return;
-  const sizes = form.__aaraSizeDraft || [];
+  let seedProduct = null;
+  try { seedProduct = JSON.parse(form.dataset.productSeed || "null"); } catch {}
+  const sizes = form.__aaraSizeDraft || (seedProduct?.sizes || []).map(({ _id, ...size }) => ({ ...size, images: [...(size.images || [])] }));
   form.__aaraSizeDraft = sizes;
-  const productGallery = form.__aaraProductGalleryDraft || [];
+  const seededGallery = [...new Set([seedProduct?.image, ...(seedProduct?.images || []), ...(seedProduct?.sizes || []).flatMap(size => size.images || [])].filter(Boolean))].slice(0, 12);
+  const productGallery = form.__aaraProductGalleryDraft || seededGallery;
   form.__aaraProductGalleryDraft = productGallery;
   let changed = Boolean(form.__aaraSizesChanged), sizesLoaded = Boolean(form.__aaraSizesLoaded);
-  const details = form.__aaraDetailsDraft || { ...(form.__aaraDetailsDraft = {}) };
+  const details = form.__aaraDetailsDraft || { ...(form.__aaraDetailsDraft = { ...(seedProduct?.details || {}) }) };
   form.__aaraDetailsDraft = details;
   const section = el('section');
   section.dataset.productSizeSection = 'true';
   section.style.cssText = 'border:1px solid #dedbd1;background:#fffdf8;padding:18px;margin:18px 0';
   const merchandising = el('div'); merchandising.style.cssText = 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;border-bottom:1px solid #dedbd1;padding:0 0 16px;margin:0 0 16px';
   const youMayAlsoLikeLabel = el('label'); youMayAlsoLikeLabel.style.cssText = 'display:flex;align-items:center;gap:9px;font-size:13px;color:#354335';
-  const youMayAlsoLikeInput = el('input', { type: 'checkbox' }); youMayAlsoLikeInput.dataset.youMayAlsoLike = 'true'; youMayAlsoLikeLabel.append(youMayAlsoLikeInput, document.createTextNode('Show in You may also like'));
+  const youMayAlsoLikeInput = el('input', { type: 'checkbox' }); youMayAlsoLikeInput.checked = Boolean(seedProduct?.youMayAlsoLike); youMayAlsoLikeInput.dataset.youMayAlsoLike = 'true'; youMayAlsoLikeLabel.append(youMayAlsoLikeInput, document.createTextNode('Show in You may also like'));
   youMayAlsoLikeInput.addEventListener('change', () => { form.__aaraYouMayAlsoLikeChanged = true; });
   merchandising.append(youMayAlsoLikeLabel);
   const heading = el('h3', { text: 'Sizes, prices & photos' }); heading.style.cssText = 'margin:0 0 5px;font-size:18px;color:#354335';
@@ -51,7 +64,7 @@ function mountProductSizes(form) {
   gallerySection.append(el('b', { text: 'Product photos (shared by every size)' }));
   const galleryNote = el('small', { text: 'Upload up to 12 photos once. The same gallery will be used for all size options.' }); galleryNote.style.cssText = 'display:block;color:#71806b;margin:5px 0 10px'; gallerySection.append(galleryNote);
   const galleryPreview = el('div'); galleryPreview.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin:8px 0';
-  const galleryInput = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' }); galleryInput.hidden = true;
+  const galleryInput = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', multiple: 'multiple' }); galleryInput.hidden = true;
   const galleryButton = el('button', { type: 'button', text: 'Choose image' }); galleryButton.className = 'secondary';
   galleryButton.style.cssText = 'padding:9px 13px;border:1px solid #c8cdbb;background:#fff;color:#354335;cursor:pointer';
   galleryButton.onclick = () => galleryInput.click();
@@ -60,18 +73,25 @@ function mountProductSizes(form) {
     productGallery.forEach((src, imageIndex) => {
       const item = el('div'); item.style.cssText = 'display:grid;gap:5px';
       const image = el('img', { src, alt: `Product photo ${imageIndex + 1}` }); image.style.cssText = 'width:110px;height:82px;object-fit:cover;background:#efeee6';
+      const primaryLabel = el('label'); primaryLabel.style.cssText = 'display:flex;align-items:center;gap:5px;font-size:11px;color:#354335'; const primary = el('input', { type: 'radio', name: 'primary-product-image' }); primary.checked = imageIndex === 0; primary.setAttribute('aria-label', 'Set as primary image'); primary.onchange = () => { if (!primary.checked) return; productGallery.splice(0, productGallery.length, productGallery[imageIndex], ...productGallery.filter((_, index) => index !== imageIndex)); form.__aaraProductGalleryChanged = true; changed = form.__aaraSizesChanged = true; refreshGallery(); }; primaryLabel.append(primary, document.createTextNode('Primary image'));
       const remove = el('button', { type: 'button', text: 'Remove image' }); remove.className = 'secondary'; remove.onclick = () => { productGallery.splice(imageIndex, 1); form.__aaraProductGalleryChanged = true; changed = form.__aaraSizesChanged = true; refreshGallery(); };
-      item.append(image, remove); galleryPreview.append(item);
+      item.append(image, primaryLabel, remove); galleryPreview.append(item);
     });
     galleryButton.textContent = productGallery.length ? '+ Add more image' : 'Choose image';
     galleryButton.disabled = productGallery.length >= 12;
   };
   galleryInput.onchange = async () => {
-    if (!galleryInput.files?.[0]) return;
-    galleryButton.disabled = true; status.textContent = 'Optimising image…';
-    try { productGallery.push(await compressImage(galleryInput.files[0])); form.__aaraProductGalleryChanged = true; changed = form.__aaraSizesChanged = true; refreshGallery(); status.textContent = ''; }
-    catch (error) { status.textContent = error.message; galleryButton.disabled = false; }
-    finally { galleryInput.value = ''; }
+    const files = [...(galleryInput.files || [])];
+    if (!files.length) return;
+    galleryButton.disabled = true; status.textContent = 'Optimising selected images…';
+    try {
+      const remaining = 12 - productGallery.length;
+      if (files.length > remaining) throw Error('You can add up to 12 product images. Remove an image before adding these files.');
+      const optimised = [];
+      for (const file of files) optimised.push(await compressImage(file));
+      productGallery.push(...optimised); form.__aaraProductGalleryChanged = true; changed = form.__aaraSizesChanged = true; refreshGallery(); status.textContent = '';
+    } catch (error) { status.textContent = error.message; }
+    finally { galleryInput.value = ''; galleryButton.disabled = productGallery.length >= 12; }
   };
   gallerySection.append(galleryPreview, galleryInput, galleryButton);
   const addButton = el('button', { type: 'button', text: '+ Add size option' }); addButton.className = 'secondary';
@@ -103,7 +123,48 @@ function mountProductSizes(form) {
   const syncDelivery = () => { details.freeDelivery = freeDelivery.checked; details.deliveryCharge = freeDelivery.checked ? 0 : Math.max(0, Number(deliveryCharge.value) || 0); deliveryCharge.disabled = freeDelivery.checked; form.__aaraDetailsChanged = true; };
   freeDelivery.addEventListener('change', syncDelivery); deliveryCharge.addEventListener('input', syncDelivery); deliveryCharge.disabled = freeDelivery.checked;
   detailFields.append(deliveryWrap, chargeWrap);
-  detailsSection.append(detailsTitle, detailsIntro, detailFields, craftImageField);
+  const videoSection = el('div'); videoSection.style.cssText = 'margin-top:14px;padding:12px;background:#f5f4ee;border:1px solid #e4e1d7';
+  videoSection.append(el('b', { text: 'Product videos' }));
+  const videoNote = el('small', { text: 'Choose multiple MP4 or WebM videos. Up to 5 videos and 30 MB total.' }); videoNote.style.cssText = 'display:block;color:#71806b;margin:5px 0 10px'; videoSection.append(videoNote);
+  const videoList = el('div'); videoList.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px;margin:8px 0';
+  const videoInput = el('input', { type: 'file', accept: 'video/mp4,video/webm', multiple: 'multiple' });
+  const videoButton = el('button', { type: 'button', text: 'Choose videos' }); videoButton.className = 'secondary'; videoButton.onclick = () => videoInput.click();
+  const videoBytes = video => Number(video?.size) || 0;
+  const normalizeVideo = video => typeof video === 'string' ? { name: 'Product video', type: 'video/mp4', url: video } : { ...video, url: video?.url || (video?.id ? `${API}/api/product-videos/${video.id}` : '') };
+  const videoItems = [];
+  const loadVideoItems = () => videoItems.splice(0, videoItems.length, ...(Array.isArray(details.videos) ? details.videos.map(normalizeVideo).filter(video => video?.url) : []));
+  loadVideoItems();
+  const refreshVideos = () => {
+    details.videos = videoItems;
+    videoList.replaceChildren();
+    videoItems.forEach((video, index) => {
+      const card = el('div'); card.style.cssText = 'display:grid;gap:6px;width:min(100%,220px)';
+      const player = el('video', { src: video.url, controls: 'controls', preload: 'metadata' }); player.style.cssText = 'width:220px;max-width:100%;max-height:150px;background:#25291f';
+      const name = el('small', { text: video.name || `Product video ${index + 1}` }); name.style.cssText = 'overflow-wrap:anywhere;color:#59634f';
+      const remove = el('button', { type: 'button', text: 'Remove video' }); remove.className = 'secondary'; remove.onclick = () => { const [removed] = videoItems.splice(index, 1); if (removed?.id && form.__aaraNewVideoIds?.includes(removed.id)) { fetch(`${API}/api/admin/product-videos/${removed.id}`, { method: 'DELETE', credentials: 'include' }).catch(() => {}); form.__aaraNewVideoIds = form.__aaraNewVideoIds.filter(id => id !== removed.id); } else if (removed?.id) (form.__aaraRemovedVideoIds ||= []).push(removed.id); form.__aaraDetailsChanged = true; refreshVideos(); };
+      card.append(player, name, remove); videoList.append(card);
+    });
+    videoButton.textContent = videoItems.length ? '+ Add more videos' : 'Choose videos';
+    videoButton.disabled = videoItems.length >= 5;
+  };
+  videoInput.onchange = async () => {
+    const files = [...(videoInput.files || [])]; if (!files.length) return;
+    status.textContent = 'Preparing selected videos…'; videoButton.disabled = true;
+    try {
+      if (videoItems.length + files.length > 5) throw Error('You can upload up to 5 product videos.');
+      if (files.some(file => !['video/mp4', 'video/webm'].includes(file.type))) throw Error('Choose MP4 or WebM video files.');
+      if (files.some(file => file.size > 30 * 1024 * 1024)) throw Error('Each video must be 30 MB or smaller.');
+      const total = videoItems.reduce((sum, video) => sum + videoBytes(video), 0) + files.reduce((sum, file) => sum + file.size, 0);
+      if (total > 30 * 1024 * 1024) throw Error('Product videos must be 30 MB or smaller in total.');
+      const uploadedVideos = [];
+      for (const file of files) uploadedVideos.push(await readVideo(file));
+      form.__aaraNewVideoIds ||= []; form.__aaraNewVideoIds.push(...uploadedVideos.map(video => video.id));
+      videoItems.push(...uploadedVideos);
+      form.__aaraDetailsChanged = true; refreshVideos(); status.textContent = '';
+    } catch (error) { status.textContent = error.message; }
+    finally { videoInput.value = ''; videoButton.disabled = videoItems.length >= 5; }
+  };
+  videoSection.append(videoList, videoInput, videoButton); detailsSection.append(detailsTitle, detailsIntro, detailFields, craftImageField, videoSection); refreshVideos();
   section.append(heading, intro, merchandising, gallerySection, list, addButton, detailsSection, status);
   const footer = form.querySelector('footer'); if (footer) form.insertBefore(section, footer); else form.append(section);
   form.dataset.productSizesMounted = 'true';
@@ -111,7 +172,7 @@ function mountProductSizes(form) {
   const render = () => {
     list.replaceChildren();
     sizes.forEach((item, index) => {
-      const card = el('div'); card.style.cssText = 'border-top:1px solid #dedbd1;padding:16px 0;margin-top:12px';
+      const card = el('div'); card.dataset.productSizeCard = String(index); card.style.cssText = 'border-top:1px solid #dedbd1;padding:16px 0;margin-top:12px';
       const row = el('div'); row.style.cssText = 'display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr 1fr;gap:12px';
       const makeField = (label, type, value, onInput) => {
         const wrap = el('label'); wrap.style.cssText = 'display:grid;gap:6px;font-size:12px;color:#354335'; wrap.append(document.createTextNode(label));
@@ -127,12 +188,13 @@ function mountProductSizes(form) {
         changed = form.__aaraSizesChanged = true;
         renderPrice.textContent = getPriceText(item);
       };
-      row.append(makeField('Width (ft)', 'number', item.width, event => { item.width = event.target.value; syncDimensions(); }));
-      row.append(makeField('Height (ft)', 'number', item.height, event => { item.height = event.target.value; syncDimensions(); }));
-      const labelField = makeField('Size label', 'text', item.label, event => { item.label = event.target.value; changed = form.__aaraSizesChanged = true; });
+      const clearSizeError = () => { card.querySelector('.size-validation-error')?.remove(); window.__aaraInlineProductError = false; };
+      row.append(makeField('Width (ft)', 'number', item.width, event => { clearSizeError(); item.width = event.target.value; syncDimensions(); }));
+      row.append(makeField('Height (ft)', 'number', item.height, event => { clearSizeError(); item.height = event.target.value; syncDimensions(); }));
+      const labelField = makeField('Size label', 'text', item.label, event => { clearSizeError(); item.label = event.target.value; changed = form.__aaraSizesChanged = true; });
       const labelInput = labelField.querySelector('input');
       row.append(labelField);
-      row.append(makeField('Price per sq. ft. (USD $)', 'number', item.pricePerSqFt, event => { item.pricePerSqFt = Math.max(0, Number(event.target.value) || 0); item.squareFeet = (Number(item.width) || 0) * (Number(item.height) || 0); item.price = item.squareFeet * item.pricePerSqFt; changed = form.__aaraSizesChanged = true; renderPrice.textContent = getPriceText(item); }));
+      row.append(makeField('Price per sq. ft. (USD $)', 'number', item.pricePerSqFt, event => { clearSizeError(); item.pricePerSqFt = Math.max(0, Number(event.target.value) || 0); item.squareFeet = (Number(item.width) || 0) * (Number(item.height) || 0); item.price = item.squareFeet * item.pricePerSqFt; changed = form.__aaraSizesChanged = true; renderPrice.textContent = getPriceText(item); }));
       row.append(makeField('Discount (%)', 'number', item.discountPercentage, event => { item.discountPercentage = Math.min(100, Math.max(0, Math.round(Number(event.target.value) || 0))); changed = form.__aaraSizesChanged = true; renderPrice.textContent = getPriceText(item); }));
       const renderPrice = el('small', { text: getPriceText(item) }); renderPrice.style.cssText = 'display:block;color:#263526;background:#efefe7;border-left:4px solid #354335;padding:11px 13px;margin:12px 0;font-size:14px;font-weight:700';
       const removeSize = el('button', { type: 'button', text: 'Remove size' }); removeSize.className = 'secondary'; removeSize.style.cssText = 'padding:8px 12px;border:1px solid #c8cdbb;background:transparent;cursor:pointer;margin-top:10px'; removeSize.onclick = () => { sizes.splice(index, 1); changed = form.__aaraSizesChanged = true; render(); };
@@ -149,7 +211,7 @@ function mountProductSizes(form) {
       const existingProduct = products.find(item => item._id === productId);
       const saved = existingProduct?.sizes || [];
       youMayAlsoLikeInput.checked = Boolean(existingProduct?.youMayAlsoLike);
-      if (!form.__aaraDetailsChanged) Object.assign(details, existingProduct?.details || {});
+      if (!form.__aaraDetailsChanged) { Object.assign(details, existingProduct?.details || {}); loadVideoItems(); refreshVideos(); }
       if (!form.__aaraProductGalleryChanged) {
         const savedGallery = [...new Set([existingProduct?.image, ...(existingProduct?.images || []), ...saved.flatMap(item => item.images || [])].filter(Boolean))].slice(0, 12);
         productGallery.splice(0, productGallery.length, ...savedGallery);
@@ -184,9 +246,19 @@ window.fetch = async (input, init = {}) => {
     try {
       const payload = JSON.parse(init.body), sizes = form.__aaraSizeDraft || [], productGallery = form.__aaraProductGalleryDraft || [];
       if (!sizes.length) return new Response(JSON.stringify({ error: 'Add at least one size option and upload its product photos before saving.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
-      const invalid = sizes.find(item => !item.label?.trim() || !(Number(item.width) > 0) || !(Number(item.height) > 0) || !(Number(item.pricePerSqFt) >= 0) || !Number.isFinite(Number(item.price)) || Number(item.price) < 0);
+      const invalid = sizes.find(item => !item.label?.trim() || !(Number(item.width) > 0) || !(Number(item.height) > 0) || !(Number(item.pricePerSqFt) > 0) || !Number.isFinite(Number(item.price)) || Number(item.price) < 0);
+      if (invalid) {
+        const card = form.querySelector(`[data-product-size-card="${sizes.indexOf(invalid)}"]`);
+        if (card) {
+          let notice = card.querySelector('.size-validation-error');
+          if (!notice) { notice = document.createElement('small'); notice.className = 'size-validation-error'; notice.setAttribute('role', 'alert'); notice.style.cssText = 'display:block;margin:10px 0;padding:10px 12px;background:#f7ebe5;color:#8c5144;font-size:12px'; card.append(notice); }
+          notice.textContent = 'Enter a valid width, height, size label and price per sq. ft.';
+          window.__aaraInlineProductError = true;
+          requestAnimationFrame(() => { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.querySelector('input')?.focus({ preventScroll: true }); });
+        }
+        return new Response(JSON.stringify({ error: `Complete size “${invalid.label || 'unnamed'}”: enter a valid width, height and price per sq. ft.` }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      }
       if (!productGallery.some(Boolean)) return new Response(JSON.stringify({ error: 'Upload at least one product photo. It will be shared by every size option.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
-      if (invalid) return new Response(JSON.stringify({ error: `Complete size “${invalid.label || 'unnamed'}”: enter its name and price.` }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       payload.sizes = sizes.map(item => {
         const { _id, ...sizeData } = item;
         const width = Number(item.width) || 0, height = Number(item.height) || 0, pricePerSqFt = Number(item.pricePerSqFt) || 0;
@@ -194,6 +266,7 @@ window.fetch = async (input, init = {}) => {
       });
       payload.youMayAlsoLike = Boolean(form.querySelector('[data-you-may-also-like]')?.checked);
       payload.details = { ...(payload.details || {}), ...(form.__aaraDetailsDraft || {}) };
+      payload.details.videos = (form.__aaraDetailsDraft?.videos || []).filter(video => video?.id).map(({ id, name, type, size }) => ({ id, name, type, size }));
       delete payload.details._id;
       delete payload._id;
       delete payload.__v;
@@ -212,7 +285,13 @@ window.fetch = async (input, init = {}) => {
       return new Response(JSON.stringify({ error: `Could not prepare product update: ${error.message || 'invalid payload'}` }), { status: 400, headers: { 'Content-Type': 'application/json' } });
     }
   }
-  return nativeFetch(input, init);
+  const response = await nativeFetch(input, init);
+  if (response.ok && form && (method === 'POST' || method === 'PUT') && /\/api\/admin\/products(?:\/[^/?]+)?(?:\?|$)/.test(url)) {
+    await Promise.all((form.__aaraRemovedVideoIds || []).map(id => nativeFetch(`${API}/api/admin/product-videos/${id}`, { method: 'DELETE', credentials: 'include' }).catch(() => {})));
+    form.__aaraRemovedVideoIds = [];
+    form.__aaraNewVideoIds = [];
+  }
+  return response;
 };
 
 const observer = new MutationObserver(() => document.querySelectorAll('form.editor').forEach(mountProductSizes));
