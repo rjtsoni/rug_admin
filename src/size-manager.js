@@ -1,15 +1,13 @@
+import { compressImageToDataUrl } from './image-compression.js';
+
 const API = import.meta.env.DEV ? (import.meta.env.VITE_API_URL || 'http://localhost:4000') : 'https://api.tanurugs.com';
 const h = (tag, attrs = {}, children = []) => { const el = document.createElement(tag); for (const [key, value] of Object.entries(attrs)) key === 'text' ? el.textContent = value : key === 'style' ? Object.assign(el.style, value) : el.setAttribute(key, value); for (const child of children) el.append(child); return el; };
 const button = (text, fn, secondary = false) => { const b = h('button', { type: 'button', text }); b.style.cssText = `padding:10px 14px;border:1px solid #c8cdbb;background:${secondary ? 'transparent' : '#354335'};color:${secondary ? '#354335' : '#fff'};cursor:pointer;margin:4px 4px 4px 0`; b.onclick = fn; return b; };
 const field = (label, type = 'text', value = '') => { const wrap = h('label', { text: label }); wrap.style.cssText = 'display:grid;gap:6px;font-size:13px;margin:8px 0'; const input = h('input', { type }); input.value = value ?? ''; input.style.cssText = 'padding:10px;border:1px solid #dedbd1;width:100%;box-sizing:border-box'; wrap.append(input); return { wrap, input }; };
 async function compress(file) {
-  const bitmap = await createImageBitmap(file); const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext('2d'); context.fillStyle = '#f6f4ee'; context.fillRect(0, 0, canvas.width, canvas.height); context.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
-  let quality = .82, blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', quality));
-  while (blob && blob.size > 300 * 1024 && quality > .45) { quality -= .08; blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', quality)); }
-  if (!blob || blob.size > 300 * 1024) throw Error('This image is too large after optimisation. Choose a smaller image.');
-  return await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob); });
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw Error('Choose a JPG, PNG or WebP image.');
+  if (file.size > 12 * 1024 * 1024) throw Error('Choose an image smaller than 12 MB.');
+  return compressImageToDataUrl(file, { maxBytes: 300 * 1024, maxDimension: 1600 });
 }
 function mountEditor(form) {
   if (form.dataset.sizeManagerMounted || !form.innerText.includes('Product details')) return;
@@ -27,7 +25,7 @@ async function openManager(id, slot) {
   slot.querySelector('[data-error]')?.remove();
   const error = message => { let el = slot.querySelector('[data-error]'); if (!el) { el = h('small', { 'data-error': '' }); el.style.cssText = 'display:block;color:#9b5144;margin-top:8px'; slot.append(el); } el.textContent = message; };
   try {
-    const response = await fetch(`${API}/api/admin/products`, { credentials: 'include' }); if (!response.ok) throw Error('Sign in again to manage this product’s sizes.');
+    const response = await fetch(`${API}/api/admin/products/${id}`, { credentials: 'include' }); if (!response.ok) throw Error('Sign in again to manage this product’s sizes.');
     const products = await response.json(), product = products.find(item => item._id === id); if (!product) throw Error('Product could not be found.');
     const backdrop = h('div'); backdrop.style.cssText = 'position:fixed;inset:0;z-index:10000;background:#17211799;display:grid;place-items:center;padding:20px';
     const panel = h('div'); panel.style.cssText = 'background:#faf8f1;color:#243324;width:min(780px,100%);max-height:90vh;overflow:auto;padding:24px;box-shadow:0 20px 80px #0004';
@@ -56,7 +54,7 @@ async function openManager(id, slot) {
       const invalid = sizes.find(item => !item.label?.trim() || !Number.isFinite(Number(item.price)) || Number(item.price) < 0 || !item.images.some(Boolean));
       if (invalid) { alert(`Add a size name, valid price and at least one photo for “${invalid.label || 'unnamed size'}”.`); return; }
       save.disabled = true; save.textContent = 'Saving…';
-      try { const payload = { ...product, sizes }; delete payload._id; delete payload.__v; delete payload.createdAt; delete payload.updatedAt; const result = await fetch(`${API}/api/admin/products/${id}`, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); if (!result.ok) { const body = await result.json().catch(() => ({})); throw Error(body.error || 'Could not save size options.'); } backdrop.remove(); window.location.reload(); }
+      try { const payload = { ...product, sizes: sizes.map((size, index) => { const previous = product.sizes?.find(item => item.label === size.label) || product.sizes?.[index]; if (JSON.stringify(size.images || []) === JSON.stringify(previous?.images || [])) { const { images, ...sizeData } = size; return sizeData; } return size; }) }; delete payload._id; delete payload.__v; delete payload.createdAt; delete payload.updatedAt; delete payload.image; delete payload.images; const result = await fetch(`${API}/api/admin/products/${id}`, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); if (!result.ok) { const body = await result.json().catch(() => ({})); throw Error(body.error || 'Could not save size options.'); } backdrop.remove(); window.location.reload(); }
       catch (cause) { alert(cause.message); save.disabled = false; save.textContent = 'Save size options'; }
     }); right.append(close, save); actions.append(right); panel.append(actions); backdrop.append(panel); backdrop.addEventListener('click', event => { if (event.target === backdrop) backdrop.remove(); }); document.body.append(backdrop);
   } catch (cause) { error(cause.message); }

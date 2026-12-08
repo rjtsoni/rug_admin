@@ -1,3 +1,5 @@
+import { compressImageToDataUrl } from './image-compression.js';
+
 const API = import.meta.env.DEV ? (import.meta.env.VITE_API_URL || 'http://localhost:4000') : 'https://api.tanurugs.com';
 const nativeFetch = window.fetch.bind(window);
 
@@ -21,14 +23,7 @@ async function readVideo(file) {
 async function compressImage(file) {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw Error('Choose a JPG, PNG or WebP photo.');
   if (file.size > 12 * 1024 * 1024) throw Error('Choose a photo smaller than 12 MB.');
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext('2d'); context.fillStyle = '#f6f4ee'; context.fillRect(0, 0, canvas.width, canvas.height); context.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
-  let quality = .82, blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', quality));
-  while (blob && blob.size > 300 * 1024 && quality > .45) { quality -= .08; blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', quality)); }
-  if (!blob || blob.size > 300 * 1024) throw Error('This photo is too large after optimisation. Choose a smaller image.');
-  return await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob); });
+  return compressImageToDataUrl(file, { maxBytes: 300 * 1024, maxDimension: 1600 });
 }
 
 function mountProductSizes(form) {
@@ -62,7 +57,9 @@ function mountProductSizes(form) {
   const list = el('div'); const status = el('small'); status.style.cssText = 'display:block;color:#9b5144;margin:8px 0';
   const gallerySection = el('div'); gallerySection.style.cssText = 'padding:12px;margin:0 0 14px;background:#f5f4ee;border:1px solid #e4e1d7';
   gallerySection.append(el('b', { text: 'Product photos (shared by every size)' }));
-  const galleryNote = el('small', { text: 'Upload up to 12 photos once. The same gallery will be used for all size options.' }); galleryNote.style.cssText = 'display:block;color:#71806b;margin:5px 0 10px'; gallerySection.append(galleryNote);
+  const galleryNote = el('small', { text: 'Upload up to 12 photos once. The same gallery will be used for all size options.' }); galleryNote.style.cssText = 'display:block;color:#71806b;margin:5px 0 10px';
+  const galleryLoader = el('div', { class: 'image-processing-indicator' }, [el('i'), el('span', { text: 'Optimising selected images…' })]); galleryLoader.style.display = 'none';
+  gallerySection.append(galleryNote, galleryLoader);
   const galleryPreview = el('div'); galleryPreview.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin:8px 0';
   const galleryInput = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', multiple: 'multiple' }); galleryInput.hidden = true;
   const galleryButton = el('button', { type: 'button', text: 'Choose image' }); galleryButton.className = 'secondary';
@@ -80,10 +77,11 @@ function mountProductSizes(form) {
     galleryButton.textContent = productGallery.length ? '+ Add more image' : 'Choose image';
     galleryButton.disabled = productGallery.length >= 12;
   };
+  refreshGallery();
   galleryInput.onchange = async () => {
     const files = [...(galleryInput.files || [])];
     if (!files.length) return;
-    galleryButton.disabled = true; status.textContent = 'Optimising selected images…';
+    galleryButton.disabled = true; galleryLoader.style.display = 'flex'; galleryLoader.querySelector('span').textContent = `Compressing ${files.length} photo${files.length === 1 ? '' : 's'}…`; status.textContent = 'Optimising selected images…';
     try {
       const remaining = 12 - productGallery.length;
       if (files.length > remaining) throw Error('You can add up to 12 product images. Remove an image before adding these files.');
@@ -91,7 +89,7 @@ function mountProductSizes(form) {
       for (const file of files) optimised.push(await compressImage(file));
       productGallery.push(...optimised); form.__aaraProductGalleryChanged = true; changed = form.__aaraSizesChanged = true; refreshGallery(); status.textContent = '';
     } catch (error) { status.textContent = error.message; }
-    finally { galleryInput.value = ''; galleryButton.disabled = productGallery.length >= 12; }
+    finally { galleryInput.value = ''; galleryButton.disabled = productGallery.length >= 12; galleryLoader.style.display = 'none'; }
   };
   gallerySection.append(galleryPreview, galleryInput, galleryButton);
   const addButton = el('button', { type: 'button', text: '+ Add size option' }); addButton.className = 'secondary';
@@ -189,8 +187,10 @@ function mountProductSizes(form) {
         renderPrice.textContent = getPriceText(item);
       };
       const clearSizeError = () => { card.querySelector('.size-validation-error')?.remove(); window.__aaraInlineProductError = false; };
-      row.append(makeField('Width (ft)', 'number', item.width, event => { clearSizeError(); item.width = event.target.value; syncDimensions(); }));
-      row.append(makeField('Height (ft)', 'number', item.height, event => { clearSizeError(); item.height = event.target.value; syncDimensions(); }));
+      const widthField = makeField('Width (ft)', 'number', item.width, event => { clearSizeError(); item.width = event.target.value; syncDimensions(); });
+      widthField.querySelector('input').step = 'any'; widthField.querySelector('input').min = '0'; row.append(widthField);
+      const heightField = makeField('Height (ft)', 'number', item.height, event => { clearSizeError(); item.height = event.target.value; syncDimensions(); });
+      heightField.querySelector('input').step = 'any'; heightField.querySelector('input').min = '0'; row.append(heightField);
       const labelField = makeField('Size label', 'text', item.label, event => { clearSizeError(); item.label = event.target.value; changed = form.__aaraSizesChanged = true; });
       const labelInput = labelField.querySelector('input');
       row.append(labelField);
@@ -205,10 +205,10 @@ function mountProductSizes(form) {
   render();
   const record = [...form.querySelectorAll('small')].find(node => node.textContent.includes('Record ID:'));
   const productId = record?.textContent.split('Record ID:')[1]?.trim();
-  if (productId) {
+  if (productId && !seedProduct) {
     status.textContent = 'Loading saved size options…';
-    nativeFetch(`${API}/api/admin/products`, { credentials: 'include' }).then(response => response.ok ? response.json() : Promise.reject()).then(products => {
-      const existingProduct = products.find(item => item._id === productId);
+    nativeFetch(`${API}/api/admin/products/${productId}`, { credentials: 'include' }).then(response => response.ok ? response.json() : Promise.reject()).then(products => {
+      const existingProduct = products;
       const saved = existingProduct?.sizes || [];
       youMayAlsoLikeInput.checked = Boolean(existingProduct?.youMayAlsoLike);
       if (!form.__aaraDetailsChanged) { Object.assign(details, existingProduct?.details || {}); loadVideoItems(); refreshVideos(); }
@@ -258,11 +258,11 @@ window.fetch = async (input, init = {}) => {
         }
         return new Response(JSON.stringify({ error: `Complete size “${invalid.label || 'unnamed'}”: enter a valid width, height and price per sq. ft.` }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
-      if (!productGallery.some(Boolean)) return new Response(JSON.stringify({ error: 'Upload at least one product photo. It will be shared by every size option.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+      if (method === 'POST' && !productGallery.some(Boolean)) return new Response(JSON.stringify({ error: 'Upload at least one product photo. It will be shared by every size option.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       payload.sizes = sizes.map(item => {
-        const { _id, ...sizeData } = item;
+        const { _id, images: oldImages, ...sizeData } = item;
         const width = Number(item.width) || 0, height = Number(item.height) || 0, pricePerSqFt = Number(item.pricePerSqFt) || 0;
-        return { ...sizeData, width, height, squareFeet: width * height, pricePerSqFt, price: width * height * pricePerSqFt, discountPercentage: Math.min(100, Math.max(0, Math.round(Number(item.discountPercentage) || 0))), images: [productGallery[0]] };
+        return { ...sizeData, width, height, squareFeet: width * height, pricePerSqFt, price: width * height * pricePerSqFt, discountPercentage: Math.min(100, Math.max(0, Math.round(Number(item.discountPercentage) || 0))), ...(method === 'POST' ? { images: productGallery[0] ? [productGallery[0]] : [] } : {}) };
       });
       payload.youMayAlsoLike = Boolean(form.querySelector('[data-you-may-also-like]')?.checked);
       payload.details = { ...(payload.details || {}), ...(form.__aaraDetailsDraft || {}) };
@@ -277,9 +277,9 @@ window.fetch = async (input, init = {}) => {
       if (featured?.images?.length) {
         payload.price = Number(featured.price) || 0;
         payload.discountPercentage = Math.min(100, Math.max(0, Math.round(Number(featured.discountPercentage) || 0)));
-        payload.image = productGallery[0];
-        payload.images = productGallery.slice(1);
       }
+      if (method === 'POST' || form.__aaraProductGalleryChanged) { payload.image = productGallery[0] || ''; payload.images = productGallery.slice(1); }
+      else { delete payload.image; delete payload.images; }
       init = { ...init, body: JSON.stringify(payload) };
     } catch (error) {
       return new Response(JSON.stringify({ error: `Could not prepare product update: ${error.message || 'invalid payload'}` }), { status: 400, headers: { 'Content-Type': 'application/json' } });
