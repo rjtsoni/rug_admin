@@ -36,6 +36,8 @@ function mountProductSizes(form) {
   if (form.querySelector('[data-product-size-section]')) return;
   let seedProduct = null;
   try { seedProduct = JSON.parse(form.dataset.productSeed || "null"); } catch {}
+  const categorySelect = [...form.querySelectorAll('.editor-grid .field')].find(field => field.textContent.trim().startsWith('Category'))?.querySelector('select');
+  const isBenchCategory = () => String(categorySelect?.value || seedProduct?.category || '').trim().toLowerCase() === 'bench';
   const sizes = form.__aaraSizeDraft || (seedProduct?.sizes || []).map(({ _id, ...size }) => ({ ...size, images: [...(size.images || [])] }));
   form.__aaraSizeDraft = sizes;
   const seededGallery = [...new Set([seedProduct?.image, ...(seedProduct?.images || []), ...(seedProduct?.sizes || []).flatMap(size => size.images || [])].filter(Boolean))].slice(0, 12);
@@ -168,25 +170,36 @@ function mountProductSizes(form) {
   form.dataset.productSizesMounted = 'true';
 
   const render = () => {
+    const bench = isBenchCategory();
+    intro.textContent = bench ? 'Enter length, width and height in feet, then set a fixed USD price for each bench size.' : 'Enter width and height in feet plus a USD rate per square foot. The total price is calculated automatically.';
     list.replaceChildren();
     sizes.forEach((item, index) => {
       const card = el('div'); card.dataset.productSizeCard = String(index); card.style.cssText = 'border-top:1px solid #dedbd1;padding:16px 0;margin-top:12px';
-      const row = el('div'); row.style.cssText = 'display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr 1fr;gap:12px';
+      const row = el('div'); row.style.cssText = `display:grid;grid-template-columns:repeat(${bench ? 3 : 5},minmax(0,1fr));gap:12px`;
       const makeField = (label, type, value, onInput) => {
         const wrap = el('label'); wrap.style.cssText = 'display:grid;gap:6px;font-size:12px;color:#354335'; wrap.append(document.createTextNode(label));
         const input = el('input', { type }); input.value = value ?? ''; input.style.cssText = 'width:100%;box-sizing:border-box;padding:10px;border:1px solid #dedbd1;background:#fff'; input.addEventListener('input', onInput); wrap.append(input); return wrap;
       };
       const syncDimensions = () => {
+        if (bench) item.length = Math.max(0, Number(item.length) || 0);
         item.width = Math.max(0, Number(item.width) || 0);
         item.height = Math.max(0, Number(item.height) || 0);
-        item.squareFeet = item.width * item.height;
-        item.price = item.squareFeet * (Number(item.pricePerSqFt) || 0);
-        item.label = item.width && item.height ? `${item.width} × ${item.height} ft` : '';
+        if (bench) {
+          item.label = item.length && item.width && item.height ? `${item.length} × ${item.width} × ${item.height} ft` : '';
+        } else {
+          item.squareFeet = item.width * item.height;
+          item.price = item.squareFeet * (Number(item.pricePerSqFt) || 0);
+          item.label = item.width && item.height ? `${item.width} × ${item.height} ft` : '';
+        }
         labelInput.value = item.label;
         changed = form.__aaraSizesChanged = true;
-        renderPrice.textContent = getPriceText(item);
+        renderPrice.textContent = getPriceText(item, bench);
       };
       const clearSizeError = () => { card.querySelector('.size-validation-error')?.remove(); window.__aaraInlineProductError = false; };
+      if (bench) {
+        const lengthField = makeField('Length (ft)', 'number', item.length, event => { clearSizeError(); item.length = event.target.value; syncDimensions(); });
+        lengthField.querySelector('input').step = 'any'; lengthField.querySelector('input').min = '0'; row.append(lengthField);
+      }
       const widthField = makeField('Width (ft)', 'number', item.width, event => { clearSizeError(); item.width = event.target.value; syncDimensions(); });
       widthField.querySelector('input').step = 'any'; widthField.querySelector('input').min = '0'; row.append(widthField);
       const heightField = makeField('Height (ft)', 'number', item.height, event => { clearSizeError(); item.height = event.target.value; syncDimensions(); });
@@ -194,14 +207,20 @@ function mountProductSizes(form) {
       const labelField = makeField('Size label', 'text', item.label, event => { clearSizeError(); item.label = event.target.value; changed = form.__aaraSizesChanged = true; });
       const labelInput = labelField.querySelector('input');
       row.append(labelField);
-      row.append(makeField('Price per sq. ft. (USD $)', 'number', item.pricePerSqFt, event => { clearSizeError(); item.pricePerSqFt = Math.max(0, Number(event.target.value) || 0); item.squareFeet = (Number(item.width) || 0) * (Number(item.height) || 0); item.price = item.squareFeet * item.pricePerSqFt; changed = form.__aaraSizesChanged = true; renderPrice.textContent = getPriceText(item); }));
-      row.append(makeField('Discount (%)', 'number', item.discountPercentage, event => { item.discountPercentage = Math.min(100, Math.max(0, Math.round(Number(event.target.value) || 0))); changed = form.__aaraSizesChanged = true; renderPrice.textContent = getPriceText(item); }));
-      const renderPrice = el('small', { text: getPriceText(item) }); renderPrice.style.cssText = 'display:block;color:#263526;background:#efefe7;border-left:4px solid #354335;padding:11px 13px;margin:12px 0;font-size:14px;font-weight:700';
+      if (bench) {
+        const fixedPriceField = makeField('Fixed price (USD $)', 'number', item.price, event => { clearSizeError(); item.price = Math.max(0, Number(event.target.value) || 0); changed = form.__aaraSizesChanged = true; renderPrice.textContent = getPriceText(item, true); });
+        fixedPriceField.querySelector('input').min = '0'; fixedPriceField.querySelector('input').step = '0.01'; row.append(fixedPriceField);
+      } else {
+        row.append(makeField('Price per sq. ft. (USD $)', 'number', item.pricePerSqFt, event => { clearSizeError(); item.pricePerSqFt = Math.max(0, Number(event.target.value) || 0); item.squareFeet = (Number(item.width) || 0) * (Number(item.height) || 0); item.price = item.squareFeet * item.pricePerSqFt; changed = form.__aaraSizesChanged = true; renderPrice.textContent = getPriceText(item); }));
+      }
+      row.append(makeField('Discount (%)', 'number', item.discountPercentage, event => { item.discountPercentage = Math.min(100, Math.max(0, Math.round(Number(event.target.value) || 0))); changed = form.__aaraSizesChanged = true; renderPrice.textContent = getPriceText(item, bench); }));
+      const renderPrice = el('small', { text: getPriceText(item, bench) }); renderPrice.style.cssText = 'display:block;color:#263526;background:#efefe7;border-left:4px solid #354335;padding:11px 13px;margin:12px 0;font-size:14px;font-weight:700';
       const removeSize = el('button', { type: 'button', text: 'Remove size' }); removeSize.className = 'secondary'; removeSize.style.cssText = 'padding:8px 12px;border:1px solid #c8cdbb;background:transparent;cursor:pointer;margin-top:10px'; removeSize.onclick = () => { sizes.splice(index, 1); changed = form.__aaraSizesChanged = true; render(); };
       card.append(row, renderPrice, removeSize); list.append(card);
     });
   };
-  addButton.onclick = () => { sizes.push({ label: '', width: 0, height: 0, squareFeet: 0, pricePerSqFt: 0, price: 0, discountPercentage: 0, images: [] }); changed = form.__aaraSizesChanged = true; render(); };
+  addButton.onclick = () => { sizes.push(isBenchCategory() ? { label: '', length: 0, width: 0, height: 0, price: 0, discountPercentage: 0, images: [] } : { label: '', width: 0, height: 0, squareFeet: 0, pricePerSqFt: 0, price: 0, discountPercentage: 0, images: [] }); changed = form.__aaraSizesChanged = true; render(); };
+  categorySelect?.addEventListener('change', render);
   render();
   const record = [...form.querySelectorAll('small')].find(node => node.textContent.includes('Record ID:'));
   const productId = record?.textContent.split('Record ID:')[1]?.trim();
@@ -231,8 +250,9 @@ function mountProductSizes(form) {
   } else sizesLoaded = form.__aaraSizesLoaded = true;
 }
 
-function getPriceText(item) {
+function getPriceText(item, bench = false) {
   const regular = Number(item.price) || 0, discount = Number(item.discountPercentage) || 0, sale = Math.round(regular * (1 - discount / 100) * 100) / 100;
+  if (bench) return `Dimensions: ${[item.length, item.width, item.height].map(value => Number(value) || 0).join(' × ')} ft · Fixed price: $${regular.toLocaleString('en-US', { maximumFractionDigits: 2 })}${discount ? ` · Sale: $${sale.toLocaleString('en-US', { maximumFractionDigits: 2 })} · Save $${(regular - sale).toLocaleString('en-US', { maximumFractionDigits: 2 })}` : ''}`;
   const area = (Number(item.width) || 0) * (Number(item.height) || 0);
   return `Area: ${area.toLocaleString('en-US')} sq. ft. · Total: $${regular.toLocaleString('en-US', { maximumFractionDigits: 2 })}${discount ? ` · Sale: $${sale.toLocaleString('en-US', { maximumFractionDigits: 2 })} · Save $${(regular - sale).toLocaleString('en-US', { maximumFractionDigits: 2 })}` : ''}`;
 }
@@ -245,24 +265,31 @@ window.fetch = async (input, init = {}) => {
     if (!form.__aaraSizesLoaded) return new Response(JSON.stringify({ error: 'Saved size options are still loading. Please wait a moment, then save again.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
     try {
       const payload = JSON.parse(init.body), sizes = form.__aaraSizeDraft || [], productGallery = form.__aaraProductGalleryDraft || [];
+      const bench = String(payload.category || categorySelect?.value || seedProduct?.category || '').trim().toLowerCase() === 'bench';
       if (!sizes.length) return new Response(JSON.stringify({ error: 'Add at least one size option and upload its product photos before saving.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
-      const invalid = sizes.find(item => !item.label?.trim() || !(Number(item.width) > 0) || !(Number(item.height) > 0) || !(Number(item.pricePerSqFt) > 0) || !Number.isFinite(Number(item.price)) || Number(item.price) < 0);
+      const invalid = sizes.find(item => !item.label?.trim() || (bench ? !(Number(item.length) > 0) || !(Number(item.width) > 0) || !(Number(item.height) > 0) || !(Number(item.price) > 0) : !(Number(item.width) > 0) || !(Number(item.height) > 0) || !(Number(item.pricePerSqFt) > 0)) || !Number.isFinite(Number(item.price)) || Number(item.price) < 0);
       if (invalid) {
         const card = form.querySelector(`[data-product-size-card="${sizes.indexOf(invalid)}"]`);
         if (card) {
           let notice = card.querySelector('.size-validation-error');
           if (!notice) { notice = document.createElement('small'); notice.className = 'size-validation-error'; notice.setAttribute('role', 'alert'); notice.style.cssText = 'display:block;margin:10px 0;padding:10px 12px;background:#f7ebe5;color:#8c5144;font-size:12px'; card.append(notice); }
-          notice.textContent = 'Enter a valid width, height, size label and price per sq. ft.';
+          notice.textContent = bench ? 'Enter valid length, width, height, size label and fixed price.' : 'Enter a valid width, height, size label and price per sq. ft.';
           window.__aaraInlineProductError = true;
           requestAnimationFrame(() => { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.querySelector('input')?.focus({ preventScroll: true }); });
         }
-        return new Response(JSON.stringify({ error: `Complete size “${invalid.label || 'unnamed'}”: enter a valid width, height and price per sq. ft.` }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+        return new Response(JSON.stringify({ error: bench ? `Complete size “${invalid.label || 'unnamed'}”: enter valid length, width, height and fixed price.` : `Complete size “${invalid.label || 'unnamed'}”: enter a valid width, height and price per sq. ft.` }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       }
       if (method === 'POST' && !productGallery.some(Boolean)) return new Response(JSON.stringify({ error: 'Upload at least one product photo. It will be shared by every size option.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
       payload.sizes = sizes.map(item => {
         const { _id, images: oldImages, ...sizeData } = item;
-        const width = Number(item.width) || 0, height = Number(item.height) || 0, pricePerSqFt = Number(item.pricePerSqFt) || 0;
-        return { ...sizeData, width, height, squareFeet: width * height, pricePerSqFt, price: width * height * pricePerSqFt, discountPercentage: Math.min(100, Math.max(0, Math.round(Number(item.discountPercentage) || 0))), ...(method === 'POST' ? { images: productGallery[0] ? [productGallery[0]] : [] } : {}) };
+        const width = Number(item.width) || 0, height = Number(item.height) || 0;
+        const shared = { ...sizeData, width, height, discountPercentage: Math.min(100, Math.max(0, Math.round(Number(item.discountPercentage) || 0))), ...(method === 'POST' ? { images: productGallery[0] ? [productGallery[0]] : [] } : {}) };
+        if (bench) {
+          const { squareFeet, pricePerSqFt, ...benchData } = shared;
+          return { ...benchData, length: Number(item.length) || 0, squareFeet: 0, pricePerSqFt: 0, price: Number(item.price) || 0 };
+        }
+        const pricePerSqFt = Number(item.pricePerSqFt) || 0;
+        return { ...shared, squareFeet: width * height, pricePerSqFt, price: width * height * pricePerSqFt };
       });
       payload.youMayAlsoLike = Boolean(form.querySelector('[data-you-may-also-like]')?.checked);
       payload.details = { ...(payload.details || {}), ...(form.__aaraDetailsDraft || {}) };
