@@ -4,6 +4,7 @@ import OrdersAdmin from './OrdersAdmin.jsx';
 import OffersAdmin from './OffersAdmin.jsx';
 import NewsletterAdmin from './NewsletterAdmin.jsx';
 import ContactAdmin from './ContactAdmin.jsx';
+import InquiriesAdmin from './InquiriesAdmin.jsx';
 import ReviewsAdmin from './ReviewsAdmin.jsx';
 import './AdminSections.css';
 
@@ -12,6 +13,7 @@ const sections = [
   { key: 'offers', label: 'Offers', icon: '✦', Component: OffersAdmin },
   { key: 'newsletter', label: 'Newsletter', icon: '✉', Component: NewsletterAdmin },
   { key: 'contact', label: 'Contact Us', icon: '⌖', Component: ContactAdmin },
+  { key: 'inquiries', label: 'Inquiry', icon: '✉', Component: InquiriesAdmin },
   { key: 'reviews', label: 'Reviews', icon: '★', Component: ReviewsAdmin }
 ];
 let activeKey = '';
